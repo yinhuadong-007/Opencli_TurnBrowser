@@ -1,14 +1,17 @@
 {
   "port": 3100,
+  "fingerprint": {
+    "enabled": true
+  },
   "browsers": [
     {
-      "name": "Chrome",
-      "command": "start \"\" \"C:\\Users\\AAA\\.cloakbrowser\\chromium-146.0.7680.177.4\\chrome.exe\" --new-window about:blank",
-      "processName": "chrome.exe"
+      "name": "Chromium",
+      "command": "start \"\" \"C:\\Users\\AAA\\.cloakbrowser\\chromium-146.0.7680.177.4\\chrome.exe\" --user-data-dir=\"D:\\A_Tools\\Opencli_TurnBrowser\\profiles\\chrome\" --profile-directory=\"Default\" --new-window about:blank",
+      "processName": "Chromium.exe"
     },
     {
       "name": "Edge",
-      "command": "start \"\" \"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --new-window about:blank",
+      "command": "start \"\" \"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --user-data-dir=\"D:\\A_Tools\\Opencli_TurnBrowser\\profiles\\edge\" --profile-directory=\"Default\" --new-window about:blank",
       "processName": "msedge.exe"
     }
   ]

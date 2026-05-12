@@ -8,6 +8,7 @@ type BrowserConfig = {
 
 type AppConfig = {
   port?: number;
+  fingerprint?: FingerprintConfig;
   browsers: BrowserConfig[];
 };
 
@@ -15,6 +16,27 @@ type BrowserState = {
   currentIndex: number;
   currentName: string;
   updatedAt: string | null;
+  openCliExtension: OpenCliExtensionStatus;
+  fingerprint: BrowserFingerprint | null;
+};
+
+type OpenCliExtensionStatus = {
+  connected: boolean;
+  version: string | null;
+  profiles: string[];
+};
+
+type FingerprintConfig = {
+  enabled: boolean;
+};
+
+type BrowserFingerprint = {
+  userAgent: string;
+  acceptLanguage: string;
+  windowSize: string;
+  windowPosition: string;
+  deviceScaleFactor: number;
+  webRtcPolicy: string;
 };
 
 type Server = ReturnType<typeof Bun.serve>;
@@ -28,11 +50,14 @@ type AppErrorOptions = {
 const CONFIG_PATH = "config.json";
 const DATA_DIR = "data";
 const STATE_PATH = `${DATA_DIR}/state.json`;
+const FINGERPRINTS_PATH = `${DATA_DIR}/fingerprints.json`;
 const PROCESS_CLOSE_TIMEOUT_MS = 5000;
 const PROCESS_CLOSE_POLL_MS = 250;
 const BROWSER_LAUNCH_TIMEOUT_MS = 3000;
 const BROWSER_APPEAR_TIMEOUT_MS = 5000;
 const WINDOWS_PROGRAM_TIMEOUT_MS = 10000;
+const OPENCLI_EXTENSION_TIMEOUT_MS = 15000;
+const SERVER_IDLE_TIMEOUT_SECONDS = 60;
 const START_COMMAND_PATTERN = /^start\s+""\s+"([^"]+)"\s*(.*)$/i;
 let switchInProgress = false;
 
@@ -46,6 +71,45 @@ type LaunchSpec =
       kind: "shell";
       command: string;
     };
+
+type FingerprintStore = Record<string, BrowserFingerprint>;
+
+const USER_AGENTS = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36 Edg/146.0.0.0",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 Edg/145.0.0.0",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+];
+
+const ACCEPT_LANGUAGES = [
+  "zh-CN,zh;q=0.9,en;q=0.8",
+  "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+  "zh-CN,zh;q=0.9",
+  "en-US,en;q=0.9,zh-CN;q=0.8",
+  "en-US,en;q=0.9",
+  "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+  "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7",
+  "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"
+];
+const WINDOW_SIZES = [
+  { width: 1280, height: 720 },
+  { width: 1280, height: 800 },
+  { width: 1365, height: 768 },
+  { width: 1366, height: 768 },
+  { width: 1440, height: 900 },
+  { width: 1470, height: 956 },
+  { width: 1536, height: 864 },
+  { width: 1536, height: 960 },
+  { width: 1600, height: 900 },
+  { width: 1680, height: 945 },
+  { width: 1680, height: 1050 }
+];
+const DEVICE_SCALE_FACTORS = [0.66, 0.75, 0.9, 1];
+const WEBRTC_POLICIES = ["default", "default_public_interface_only", "default_public_and_private_interfaces", "disable_non_proxied_udp"];
 
 class AppError extends Error {
   status: number;
@@ -135,6 +199,23 @@ function validateBrowser(value: unknown, index: number): BrowserConfig {
   };
 }
 
+function validateFingerprintConfig(value: unknown): FingerprintConfig {
+  if (value === undefined) {
+    return { enabled: true };
+  }
+
+  if (!isRecord(value)) {
+    throw new AppError("config.fingerprint must be an object", {
+      status: 500,
+      code: "INVALID_CONFIG"
+    });
+  }
+
+  return {
+    enabled: value.enabled !== false
+  };
+}
+
 async function loadConfig(): Promise<Required<AppConfig>> {
   const raw = await readJsonFile(CONFIG_PATH);
 
@@ -164,6 +245,7 @@ async function loadConfig(): Promise<Required<AppConfig>> {
 
   return {
     port: port as number,
+    fingerprint: validateFingerprintConfig(raw.fingerprint),
     browsers: browsers.map(validateBrowser)
   };
 }
@@ -188,6 +270,8 @@ async function readState(): Promise<BrowserState | null> {
     const currentIndex = raw.currentIndex;
     const currentName = raw.currentName;
     const updatedAt = raw.updatedAt;
+    const openCliExtension = raw.openCliExtension;
+    const fingerprint = raw.fingerprint;
 
     if (!Number.isInteger(currentIndex) || typeof currentName !== "string") {
       return null;
@@ -196,11 +280,101 @@ async function readState(): Promise<BrowserState | null> {
     return {
       currentIndex: currentIndex as number,
       currentName,
-      updatedAt: typeof updatedAt === "string" ? updatedAt : null
+      updatedAt: typeof updatedAt === "string" ? updatedAt : null,
+      openCliExtension: isRecord(openCliExtension)
+        ? {
+            connected: openCliExtension.connected === true,
+            version: typeof openCliExtension.version === "string" ? openCliExtension.version : null,
+            profiles: Array.isArray(openCliExtension.profiles)
+              ? openCliExtension.profiles.filter((profile): profile is string => typeof profile === "string")
+              : []
+          }
+        : {
+            connected: false,
+            version: null,
+            profiles: []
+          },
+      fingerprint: parseFingerprintState(fingerprint)
     };
   } catch {
     return null;
   }
+}
+
+function parseFingerprintState(value: unknown): BrowserFingerprint | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  if (
+    typeof value.userAgent !== "string" ||
+    typeof value.acceptLanguage !== "string" ||
+    typeof value.windowSize !== "string" ||
+    typeof value.windowPosition !== "string" ||
+    typeof value.deviceScaleFactor !== "number" ||
+    typeof value.webRtcPolicy !== "string"
+  ) {
+    return null;
+  }
+
+  return {
+    userAgent: value.userAgent,
+    acceptLanguage: value.acceptLanguage,
+    windowSize: value.windowSize,
+    windowPosition: value.windowPosition,
+    deviceScaleFactor: value.deviceScaleFactor,
+    webRtcPolicy: value.webRtcPolicy
+  };
+}
+
+async function readFingerprintStore(): Promise<FingerprintStore> {
+  const file = Bun.file(FINGERPRINTS_PATH);
+
+  if (!(await file.exists())) {
+    return {};
+  }
+
+  try {
+    const raw = await file.json();
+
+    if (!isRecord(raw)) {
+      return {};
+    }
+
+    const store: FingerprintStore = {};
+
+    for (const [browserName, fingerprint] of Object.entries(raw)) {
+      const parsed = parseFingerprintState(fingerprint);
+
+      if (parsed) {
+        store[browserName] = parsed;
+      }
+    }
+
+    return store;
+  } catch {
+    return {};
+  }
+}
+
+async function writeFingerprintStore(store: FingerprintStore): Promise<void> {
+  await ensureDataDir();
+  await Bun.write(FINGERPRINTS_PATH, `${JSON.stringify(store, null, 2)}\n`);
+}
+
+function fingerprintsAreEqual(left: BrowserFingerprint | null, right: BrowserFingerprint | null): boolean {
+  if (!left || !right) {
+    return false;
+  }
+
+  return (
+    left.userAgent === right.userAgent &&
+    left.acceptLanguage === right.acceptLanguage &&
+    left.windowSize === right.windowSize &&
+    left.windowPosition === right.windowPosition &&
+    left.deviceScaleFactor === right.deviceScaleFactor &&
+    left.webRtcPolicy === right.webRtcPolicy
+  );
 }
 
 function stateIsValid(state: BrowserState | null, config: Required<AppConfig>): state is BrowserState {
@@ -215,11 +389,18 @@ function stateIsValid(state: BrowserState | null, config: Required<AppConfig>): 
   );
 }
 
-async function writeState(index: number, browser: BrowserConfig): Promise<BrowserState> {
+async function writeState(
+  index: number,
+  browser: BrowserConfig,
+  openCliExtension: OpenCliExtensionStatus,
+  fingerprint: BrowserFingerprint | null
+): Promise<BrowserState> {
   const state: BrowserState = {
     currentIndex: index,
     currentName: browser.name,
-    updatedAt: new Date().toISOString()
+    updatedAt: new Date().toISOString(),
+    openCliExtension,
+    fingerprint
   };
 
   await ensureDataDir();
@@ -262,19 +443,218 @@ function parseLaunchSpec(command: string): LaunchSpec {
   return {
     kind: "executable",
     exePath: match[1],
-    args: match[2].trim() === "" ? [] : match[2].trim().split(/\s+/)
+    args: parseCommandArgs(match[2].trim())
   };
 }
 
-async function runWindowsCommandText(command: string): Promise<{ exitCode: number; stdout: string }> {
+function parseCommandArgs(args: string): string[] {
+  if (args === "") {
+    return [];
+  }
+
+  const result: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+
+  for (const char of args) {
+    if ((char === `"` || char === "'") && quote === null) {
+      quote = char;
+      current += char;
+      continue;
+    }
+
+    if (char === quote) {
+      quote = null;
+      current += char;
+      continue;
+    }
+
+    if (/\s/.test(char) && quote === null) {
+      if (current !== "") {
+        result.push(current);
+        current = "";
+      }
+      continue;
+    }
+
+    current += char;
+  }
+
+  if (current !== "") {
+    result.push(current);
+  }
+
+  return result.map((arg) => arg.replace(/^([^=]+)=["'](.+)["']$/, "$1=$2"));
+}
+
+function randomItem<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+function getScreenBounds(): { width: number; height: number } {
+  const width = Number(process.env.TURN_BROWSER_SCREEN_WIDTH);
+  const height = Number(process.env.TURN_BROWSER_SCREEN_HEIGHT);
+
+  if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+    return {
+      width,
+      height
+    };
+  }
+
+  return {
+    width: 1920,
+    height: 1040
+  };
+}
+
+function createWindowSize(): string {
+  const screen = getScreenBounds();
+  const safeWidth = Math.max(800, screen.width - 16);
+  const safeHeight = Math.max(600, screen.height - 16);
+  const candidates = WINDOW_SIZES.map((size) => ({
+    width: Math.min(size.width, safeWidth),
+    height: Math.min(size.height, safeHeight)
+  })).filter((size) => size.width <= safeWidth && size.height <= safeHeight);
+  const selected = randomItem(candidates);
+
+  return `${selected.width},${selected.height}`;
+}
+
+function createRandomFingerprint(): BrowserFingerprint {
+  return {
+    userAgent: randomItem(USER_AGENTS),
+    acceptLanguage: randomItem(ACCEPT_LANGUAGES),
+    windowSize: createWindowSize(),
+    windowPosition: "0,0",
+    deviceScaleFactor: randomItem(DEVICE_SCALE_FACTORS),
+    webRtcPolicy: randomItem(WEBRTC_POLICIES)
+  };
+}
+
+function createFingerprint(previous: BrowserFingerprint | null): BrowserFingerprint {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const fingerprint = createRandomFingerprint();
+
+    if (!fingerprintsAreEqual(fingerprint, previous)) {
+      return fingerprint;
+    }
+  }
+
+  const fallback = createRandomFingerprint();
+  return {
+    ...fallback,
+    windowPosition: fallback.windowPosition === "0,0" ? "1,1" : "0,0"
+  };
+}
+
+function removeArgByPrefixes(args: string[], prefixes: string[]): string[] {
+  return args.filter((arg) => !prefixes.some((prefix) => arg === prefix || arg.startsWith(`${prefix}=`)));
+}
+
+function applyFingerprintArgs(args: string[], fingerprint: BrowserFingerprint | null): string[] {
+  if (!fingerprint) {
+    return args;
+  }
+
+  const baseArgs = removeArgByPrefixes(args, [
+    "--user-agent",
+    "--accept-lang",
+    "--window-size",
+    "--window-position",
+    "--force-device-scale-factor",
+    "--force-webrtc-ip-handling-policy"
+  ]);
+
+  return [
+    ...baseArgs,
+    `--user-agent=${fingerprint.userAgent}`,
+    `--accept-lang=${fingerprint.acceptLanguage}`,
+    `--window-size=${fingerprint.windowSize}`,
+    `--window-position=${fingerprint.windowPosition}`,
+    `--force-device-scale-factor=${fingerprint.deviceScaleFactor}`,
+    `--force-webrtc-ip-handling-policy=${fingerprint.webRtcPolicy}`
+  ];
+}
+
+async function runWindowsCommandText(command: string, timeoutMs = WINDOWS_PROGRAM_TIMEOUT_MS): Promise<{ exitCode: number | "timeout"; stdout: string }> {
   const process = Bun.spawn(["cmd.exe", "/d", "/s", "/c", command], {
     stdout: "pipe",
     stderr: "ignore"
   });
-  const stdout = await new Response(process.stdout).text();
-  const exitCode = await process.exited;
+  const stdoutPromise = new Response(process.stdout).text();
+  const timeout = sleep(timeoutMs).then(() => "timeout" as const);
+  const exitCode = await Promise.race([process.exited, timeout]);
+
+  if (exitCode === "timeout") {
+    process.kill();
+    return { exitCode, stdout: "" };
+  }
+
+  const stdout = await stdoutPromise;
 
   return { exitCode, stdout };
+}
+
+function parseOpenCliStatus(stdout: string): OpenCliExtensionStatus {
+  const extensionMatch = stdout.match(/Extension:\s+connected(?:\s+\(([^)]+)\))?/i);
+  const bulletProfiles = Array.from(stdout.matchAll(/^\s*(?:•|-)\s+([^:\s]+):\s+connected\b/gim)).map((match) => match[1]);
+  const inlineProfiles =
+    stdout
+      .match(/^Profiles:\s+(.+)$/im)?.[1]
+      ?.split(",")
+      .map((profile) => profile.trim().split(/\s+/)[0])
+      .filter(Boolean) ?? [];
+
+  return {
+    connected: Boolean(extensionMatch),
+    version: extensionMatch?.[1] ?? null,
+    profiles: bulletProfiles.length > 0 ? bulletProfiles : inlineProfiles
+  };
+}
+
+async function readOpenCliStatus(): Promise<OpenCliExtensionStatus> {
+  const { exitCode, stdout } = await runWindowsCommandText("opencli daemon status");
+
+  if (exitCode === "timeout") {
+    throw new AppError("timed out while reading OpenCLI daemon status", {
+      status: 500,
+      code: "OPENCLI_STATUS_TIMEOUT"
+    });
+  }
+
+  if (exitCode !== 0) {
+    throw new AppError("failed to read OpenCLI daemon status", {
+      status: 500,
+      code: "OPENCLI_STATUS_FAILED"
+    });
+  }
+
+  return parseOpenCliStatus(stdout);
+}
+
+async function waitForOpenCliExtension(): Promise<OpenCliExtensionStatus> {
+  const deadline = Date.now() + OPENCLI_EXTENSION_TIMEOUT_MS;
+  let lastStatus: OpenCliExtensionStatus = {
+    connected: false,
+    version: null,
+    profiles: []
+  };
+
+  while (Date.now() < deadline) {
+    lastStatus = await readOpenCliStatus();
+
+    if (lastStatus.connected) {
+      return lastStatus;
+    }
+
+    await sleep(PROCESS_CLOSE_POLL_MS);
+  }
+
+  throw new AppError("OpenCLI extension is not connected after browser launch", {
+    status: 500,
+    code: "OPENCLI_EXTENSION_NOT_CONNECTED"
+  });
 }
 
 async function runWindowsProgram(command: string[], timeoutMs = WINDOWS_PROGRAM_TIMEOUT_MS): Promise<number | "timeout"> {
@@ -359,11 +739,11 @@ async function killBrowserProcess(processName: string): Promise<void> {
   });
 }
 
-async function launchBrowser(browser: BrowserConfig): Promise<void> {
+async function launchBrowser(browser: BrowserConfig, fingerprint: BrowserFingerprint | null): Promise<void> {
   const launchSpec = parseLaunchSpec(browser.command);
 
   if (launchSpec.kind === "executable") {
-    Bun.spawn([launchSpec.exePath, ...launchSpec.args], {
+    Bun.spawn([launchSpec.exePath, ...applyFingerprintArgs(launchSpec.args, fingerprint)], {
       detached: true,
       stdout: "ignore",
       stderr: "ignore",
@@ -406,13 +786,23 @@ async function openBrowserAtIndex(config: Required<AppConfig>, index: number): P
     });
   }
 
-  await launchBrowser(browser);
-  return await writeState(index, browser);
+  console.log(`Opening browser at index [${index}] with name "${browser.name}"`);
+  const fingerprintStore = await readFingerprintStore();
+  const fingerprint = config.fingerprint.enabled ? createFingerprint(fingerprintStore[browser.name] ?? null) : null;
+  await launchBrowser(browser, fingerprint);
+  const openCliExtension = await waitForOpenCliExtension();
+  if (fingerprint) {
+    fingerprintStore[browser.name] = fingerprint;
+    await writeFingerprintStore(fingerprintStore);
+  }
+  return await writeState(index, browser, openCliExtension, fingerprint);
 }
 
 async function openStartupBrowser(config: Required<AppConfig>): Promise<BrowserState> {
   const state = await readState();
   const index = stateIsValid(state, config) ? state.currentIndex : 0;
+  const browser = config.browsers[index];
+  console.log(`Opening startup browser [${index}] "${browser?.name}"`);
   return await openBrowserAtIndex(config, index);
 }
 
@@ -427,16 +817,19 @@ async function switchToNextBrowser(config: Required<AppConfig>): Promise<Browser
   switchInProgress = true;
 
   try {
-  const state = await readState();
-  const currentIndex = stateIsValid(state, config) ? state.currentIndex : -1;
-  const nextIndex = (currentIndex + 1) % config.browsers.length;
-  const previousBrowser = currentIndex >= 0 ? config.browsers[currentIndex] : null;
+    const state = await readState();
+    const currentIndex = stateIsValid(state, config) ? state.currentIndex : -1;
+    const nextIndex = (currentIndex + 1) % config.browsers.length;
+    const previousBrowser = currentIndex >= 0 ? config.browsers[currentIndex] : null;
+    const nextBrowser = config.browsers[nextIndex];
 
-  if (previousBrowser) {
-    await killBrowserProcess(previousBrowser.processName);
-  }
+    console.log(`Switching from browser [${currentIndex}] "${previousBrowser?.name || 'none'}" to [${nextIndex}] "${nextBrowser?.name}"`);
 
-  return await openBrowserAtIndex(config, nextIndex);
+    if (previousBrowser) {
+      await killBrowserProcess(previousBrowser.processName);
+    }
+
+    return await openBrowserAtIndex(config, nextIndex);
   } finally {
     switchInProgress = false;
   }
@@ -454,6 +847,8 @@ async function closeCurrentBrowser(config: Required<AppConfig>): Promise<void> {
     return;
   }
 
+  const browser = config.browsers[state.currentIndex];
+  console.log(`Closing current browser [${state.currentIndex}] "${browser?.name}"`);
   await killBrowserProcess(config.browsers[state.currentIndex].processName);
 }
 
@@ -484,30 +879,53 @@ function errorResponse(error: unknown): Response {
 
 async function handleRequest(request: Request, config: Required<AppConfig>): Promise<Response> {
   const url = new URL(request.url);
+  const startTime = Date.now();
+  
+  // Log incoming request
+  console.log(`[${new Date().toISOString()}] ${request.method} ${url.pathname} - IP: ${request.headers.get('x-forwarded-for') || 'unknown'}`);
 
   try {
+    let response: Response;
+
     if (request.method === "GET" && url.pathname === "/health") {
-      return jsonResponse({ ok: true });
+      response = jsonResponse({ ok: true });
+    } else if (request.method === "GET" && url.pathname === "/browser/current") {
+      const browserState = await currentBrowser(config);
+      if (browserState) {
+        console.log(`Current browser: [${browserState.currentIndex}] "${browserState.currentName}"`);
+      } else {
+        console.log("No active browser");
+      }
+      response = jsonResponse({ browser: browserState });
+    } else if (request.method === "GET" && url.pathname === "/opencli/status") {
+      response = jsonResponse({ openCliExtension: await readOpenCliStatus() });
+    } else if (request.method === "POST" && url.pathname === "/browser/next") {
+      const newState = await switchToNextBrowser(config);
+      console.log(`Switched to browser: [${newState.currentIndex}] "${newState.currentName}"`);
+      response = jsonResponse({ browser: newState });
+    } else {
+      response = jsonResponse(
+        {
+          error: {
+            code: "NOT_FOUND",
+            message: "route not found"
+          }
+        },
+        404
+      );
     }
 
-    if (request.method === "GET" && url.pathname === "/browser/current") {
-      return jsonResponse({ browser: await currentBrowser(config) });
-    }
-
-    if (request.method === "POST" && url.pathname === "/browser/next") {
-      return jsonResponse({ browser: await switchToNextBrowser(config) });
-    }
-
-    return jsonResponse(
-      {
-        error: {
-          code: "NOT_FOUND",
-          message: "route not found"
-        }
-      },
-      404
-    );
+    // Log successful response
+    const duration = Date.now() - startTime;
+    console.log(`[${new Date().toISOString()}] ${request.method} ${url.pathname} - Status: ${response.status} - Duration: ${duration}ms`);
+    
+    return response;
   } catch (error) {
+    // Log error response
+    const duration = Date.now() - startTime;
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    console.log(`[${new Date().toISOString()}] ${request.method} ${url.pathname} - Error: ${errorMessage} - Duration: ${duration}ms`);
+    
     return errorResponse(error);
   }
 }
@@ -557,6 +975,7 @@ export async function main(): Promise<void> {
 
   const server = Bun.serve({
     port: config.port,
+    idleTimeout: SERVER_IDLE_TIMEOUT_SECONDS,
     fetch: (request) => handleRequest(request, config)
   });
   registerShutdownHandlers(server, config);

@@ -1,5 +1,20 @@
 {
-  "currentIndex": 0,
-  "currentName": "Chrome",
-  "updatedAt": "2026-05-12T03:42:30.624Z"
+  "currentIndex": 1,
+  "currentName": "Edge",
+  "updatedAt": "2026-05-12T10:31:53.262Z",
+  "openCliExtension": {
+    "connected": true,
+    "version": "v1.0.12",
+    "profiles": [
+      "cpfqeajp"
+    ]
+  },
+  "fingerprint": {
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+    "acceptLanguage": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "windowSize": "1536,960",
+    "windowPosition": "0,0",
+    "deviceScaleFactor": 1,
+    "webRtcPolicy": "default"
+  }
 }
