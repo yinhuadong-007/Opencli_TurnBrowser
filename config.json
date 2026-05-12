@@ -1,0 +1,15 @@
+{
+  "port": 3100,
+  "browsers": [
+    {
+      "name": "Chrome",
+      "command": "start \"\" \"C:\\Users\\AAA\\.cloakbrowser\\chromium-146.0.7680.177.4\\chrome.exe\" --new-window about:blank",
+      "processName": "chrome.exe"
+    },
+    {
+      "name": "Edge",
+      "command": "start \"\" \"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --new-window about:blank",
+      "processName": "msedge.exe"
+    }
+  ]
+}
