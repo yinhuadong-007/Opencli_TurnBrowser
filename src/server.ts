@@ -9,12 +9,16 @@ type BrowserConfig = {
 type AppConfig = {
   port?: number;
   fingerprint?: FingerprintConfig;
+  googleBrowser?: BrowserConfig;
   browsers: BrowserConfig[];
 };
 
 type BrowserState = {
   currentIndex: number;
   currentName: string;
+  activeBrowserName: string;
+  activeBrowserType: "queue" | "google";
+  activeBrowserIndex: number | null;
   updatedAt: string | null;
   openCliExtension: OpenCliExtensionStatus;
   fingerprint: BrowserFingerprint | null;
@@ -73,6 +77,11 @@ type LaunchSpec =
     };
 
 type FingerprintStore = Record<string, BrowserFingerprint>;
+
+type BrowserProcess = {
+  processId: number;
+  parentProcessId: number;
+};
 
 const USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36",
@@ -192,11 +201,20 @@ function validateBrowser(value: unknown, index: number): BrowserConfig {
     });
   }
 
-  return {
+  const browser = {
     name: name.trim(),
     command: command.trim(),
     processName: processName.trim()
   };
+
+  if (!browserUserDataDir(browser)) {
+    throw new AppError(`browsers[${index}].command must include --user-data-dir for safe process matching`, {
+      status: 500,
+      code: "INVALID_BROWSER_CONFIG"
+    });
+  }
+
+  return browser;
 }
 
 function validateFingerprintConfig(value: unknown): FingerprintConfig {
@@ -228,6 +246,7 @@ async function loadConfig(): Promise<Required<AppConfig>> {
 
   const port = raw.port === undefined ? 3100 : raw.port;
   const browsers = raw.browsers;
+  const googleBrowser = raw.googleBrowser;
 
   if (!Number.isInteger(port) || (port as number) <= 0 || (port as number) > 65535) {
     throw new AppError("config.port must be an integer from 1 to 65535", {
@@ -243,9 +262,17 @@ async function loadConfig(): Promise<Required<AppConfig>> {
     });
   }
 
+  if (googleBrowser === undefined) {
+    throw new AppError("config.googleBrowser is required", {
+      status: 500,
+      code: "GOOGLE_BROWSER_NOT_CONFIGURED"
+    });
+  }
+
   return {
     port: port as number,
     fingerprint: validateFingerprintConfig(raw.fingerprint),
+    googleBrowser: validateBrowser(googleBrowser, -1),
     browsers: browsers.map(validateBrowser)
   };
 }
@@ -269,6 +296,9 @@ async function readState(): Promise<BrowserState | null> {
 
     const currentIndex = raw.currentIndex;
     const currentName = raw.currentName;
+    const activeBrowserName = raw.activeBrowserName;
+    const activeBrowserType = raw.activeBrowserType;
+    const activeBrowserIndex = raw.activeBrowserIndex;
     const updatedAt = raw.updatedAt;
     const openCliExtension = raw.openCliExtension;
     const fingerprint = raw.fingerprint;
@@ -280,6 +310,10 @@ async function readState(): Promise<BrowserState | null> {
     return {
       currentIndex: currentIndex as number,
       currentName,
+      activeBrowserName: typeof activeBrowserName === "string" ? activeBrowserName : currentName,
+      activeBrowserType: activeBrowserType === "google" ? "google" : "queue",
+      activeBrowserIndex:
+        activeBrowserIndex === null || Number.isInteger(activeBrowserIndex) ? (activeBrowserIndex as number | null) : (currentIndex as number),
       updatedAt: typeof updatedAt === "string" ? updatedAt : null,
       openCliExtension: isRecord(openCliExtension)
         ? {
@@ -382,22 +416,23 @@ function stateIsValid(state: BrowserState | null, config: Required<AppConfig>): 
     return false;
   }
 
-  return (
-    state.currentIndex >= 0 &&
-    state.currentIndex < config.browsers.length &&
-    config.browsers[state.currentIndex]?.name === state.currentName
-  );
+  return state.currentIndex >= 0 && state.currentIndex < config.browsers.length;
 }
 
 async function writeState(
   index: number,
   browser: BrowserConfig,
   openCliExtension: OpenCliExtensionStatus,
-  fingerprint: BrowserFingerprint | null
+  fingerprint: BrowserFingerprint | null,
+  activeBrowserType: "queue" | "google",
+  activeBrowserIndex: number | null
 ): Promise<BrowserState> {
   const state: BrowserState = {
     currentIndex: index,
     currentName: browser.name,
+    activeBrowserName: browser.name,
+    activeBrowserType,
+    activeBrowserIndex,
     updatedAt: new Date().toISOString(),
     openCliExtension,
     fingerprint
@@ -692,6 +727,85 @@ async function runWindowsProgramText(command: string[], timeoutMs = WINDOWS_PROG
   return { exitCode, stdout };
 }
 
+function quotePowerShellString(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function browserLaunchSpec(browser: BrowserConfig): LaunchSpec {
+  return parseLaunchSpec(browser.command);
+}
+
+function browserUserDataDir(browser: BrowserConfig): string | null {
+  const launchSpec = browserLaunchSpec(browser);
+
+  if (launchSpec.kind !== "executable") {
+    return null;
+  }
+
+  const arg = launchSpec.args.find((value) => value === "--user-data-dir" || value.startsWith("--user-data-dir="));
+
+  if (!arg) {
+    return null;
+  }
+
+  if (arg === "--user-data-dir") {
+    return null;
+  }
+
+  return arg.slice("--user-data-dir=".length);
+}
+
+async function findConfiguredBrowserProcesses(browser: BrowserConfig): Promise<BrowserProcess[]> {
+  const userDataDir = browserUserDataDir(browser);
+
+  if (!userDataDir) {
+    return [];
+  }
+
+  const script = [
+    `$name = ${quotePowerShellString(browser.processName)};`,
+    `$profile = ${quotePowerShellString(userDataDir)};`,
+    "Get-CimInstance Win32_Process -Filter \"Name = '$name'\" |",
+    "  Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile) } |",
+    "  ForEach-Object { \"$($_.ProcessId),$($_.ParentProcessId)\" }"
+  ].join(" ");
+  const { exitCode, stdout } = await runWindowsProgramText(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]);
+
+  if (exitCode !== 0) {
+    return [];
+  }
+
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [processId, parentProcessId] = line.split(",").map((value) => Number(value.trim()));
+      return { processId, parentProcessId };
+    })
+    .filter((process) => Number.isInteger(process.processId) && process.processId > 0 && Number.isInteger(process.parentProcessId));
+}
+
+function rootBrowserProcessIds(processes: BrowserProcess[]): number[] {
+  const matchedIds = new Set(processes.map((process) => process.processId));
+
+  return processes.filter((process) => !matchedIds.has(process.parentProcessId)).map((process) => process.processId);
+}
+
+async function isProcessIdRunning(processId: number): Promise<boolean> {
+  const { exitCode, stdout } = await runWindowsProgramText(["tasklist.exe", "/FI", `PID eq ${processId}`, "/NH"]);
+
+  if (exitCode !== 0) {
+    return false;
+  }
+
+  return stdout.includes(String(processId));
+}
+
+async function isConfiguredBrowserRunning(browser: BrowserConfig): Promise<boolean> {
+  return (await findConfiguredBrowserProcesses(browser)).length > 0;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -739,6 +853,51 @@ async function killBrowserProcess(processName: string): Promise<void> {
   });
 }
 
+async function killConfiguredBrowser(browser: BrowserConfig): Promise<void> {
+  const initialProcessIds = rootBrowserProcessIds(await findConfiguredBrowserProcesses(browser));
+
+  if (initialProcessIds.length === 0) {
+    return;
+  }
+
+  for (const processId of initialProcessIds) {
+    const exitCode = await runWindowsProgram(["taskkill.exe", "/PID", String(processId), "/F", "/T"]);
+
+    if (exitCode === "timeout") {
+      throw new AppError(`timed out while closing browser ${browser.name}`, {
+        status: 500,
+        code: "BROWSER_CLOSE_COMMAND_TIMEOUT"
+      });
+    }
+
+    if (exitCode !== 0 && exitCode !== 128) {
+      if (!(await isProcessIdRunning(processId))) {
+        continue;
+      }
+
+      throw new AppError(`failed to close browser ${browser.name}`, {
+        status: 500,
+        code: "BROWSER_CLOSE_FAILED"
+      });
+    }
+  }
+
+  const deadline = Date.now() + PROCESS_CLOSE_TIMEOUT_MS;
+
+  while (Date.now() < deadline) {
+    if (!(await isConfiguredBrowserRunning(browser))) {
+      return;
+    }
+
+    await sleep(PROCESS_CLOSE_POLL_MS);
+  }
+
+  throw new AppError(`browser ${browser.name} is still running after close timeout`, {
+    status: 500,
+    code: "BROWSER_CLOSE_TIMEOUT"
+  });
+}
+
 async function launchBrowser(browser: BrowserConfig, fingerprint: BrowserFingerprint | null): Promise<void> {
   const launchSpec = parseLaunchSpec(browser.command);
 
@@ -763,7 +922,7 @@ async function launchBrowser(browser: BrowserConfig, fingerprint: BrowserFingerp
   const deadline = Date.now() + BROWSER_APPEAR_TIMEOUT_MS;
 
   while (Date.now() < deadline) {
-    if (await isProcessRunning(browser.processName)) {
+    if (await isConfiguredBrowserRunning(browser)) {
       return;
     }
 
@@ -774,6 +933,39 @@ async function launchBrowser(browser: BrowserConfig, fingerprint: BrowserFingerp
     status: 500,
     code: "BROWSER_PROCESS_NOT_STARTED"
   });
+}
+
+async function closeAllConfiguredBrowsers(config: Required<AppConfig>): Promise<void> {
+  const browsersByProfile = new Map<string, BrowserConfig>();
+
+  for (const browser of [...config.browsers, config.googleBrowser]) {
+    const userDataDir = browserUserDataDir(browser);
+    const key = userDataDir ?? browser.command;
+    browsersByProfile.set(key, browser);
+  }
+
+  for (const browser of browsersByProfile.values()) {
+    await killConfiguredBrowser(browser);
+  }
+}
+
+async function openBrowserConfig(
+  config: Required<AppConfig>,
+  browser: BrowserConfig,
+  stateIndex: number,
+  activeBrowserType: "queue" | "google",
+  activeBrowserIndex: number | null
+): Promise<BrowserState> {
+  console.log(`Opening ${activeBrowserType} browser "${browser.name}"`);
+  const fingerprintStore = await readFingerprintStore();
+  const fingerprint = config.fingerprint.enabled ? createFingerprint(fingerprintStore[browser.name] ?? null) : null;
+  await launchBrowser(browser, fingerprint);
+  const openCliExtension = await waitForOpenCliExtension();
+  if (fingerprint) {
+    fingerprintStore[browser.name] = fingerprint;
+    await writeFingerprintStore(fingerprintStore);
+  }
+  return await writeState(stateIndex, browser, openCliExtension, fingerprint, activeBrowserType, activeBrowserIndex);
 }
 
 async function openBrowserAtIndex(config: Required<AppConfig>, index: number): Promise<BrowserState> {
@@ -787,20 +979,18 @@ async function openBrowserAtIndex(config: Required<AppConfig>, index: number): P
   }
 
   console.log(`Opening browser at index [${index}] with name "${browser.name}"`);
-  const fingerprintStore = await readFingerprintStore();
-  const fingerprint = config.fingerprint.enabled ? createFingerprint(fingerprintStore[browser.name] ?? null) : null;
-  await launchBrowser(browser, fingerprint);
-  const openCliExtension = await waitForOpenCliExtension();
-  if (fingerprint) {
-    fingerprintStore[browser.name] = fingerprint;
-    await writeFingerprintStore(fingerprintStore);
-  }
-  return await writeState(index, browser, openCliExtension, fingerprint);
+  return await openBrowserConfig(config, browser, index, "queue", index);
 }
 
 async function openStartupBrowser(config: Required<AppConfig>): Promise<BrowserState> {
   const state = await readState();
   const index = stateIsValid(state, config) ? state.currentIndex : 0;
+
+  if (state?.activeBrowserType === "google" && stateIsValid(state, config)) {
+    console.log(`Opening startup Google browser while preserving currentIndex [${index}]`);
+    return await openBrowserConfig(config, config.googleBrowser, index, "google", null);
+  }
+
   const browser = config.browsers[index];
   console.log(`Opening startup browser [${index}] "${browser?.name}"`);
   return await openBrowserAtIndex(config, index);
@@ -820,16 +1010,35 @@ async function switchToNextBrowser(config: Required<AppConfig>): Promise<Browser
     const state = await readState();
     const currentIndex = stateIsValid(state, config) ? state.currentIndex : -1;
     const nextIndex = (currentIndex + 1) % config.browsers.length;
-    const previousBrowser = currentIndex >= 0 ? config.browsers[currentIndex] : null;
     const nextBrowser = config.browsers[nextIndex];
 
-    console.log(`Switching from browser [${currentIndex}] "${previousBrowser?.name || 'none'}" to [${nextIndex}] "${nextBrowser?.name}"`);
+    console.log(`Switching from queue index [${currentIndex}] to [${nextIndex}] "${nextBrowser?.name}"`);
 
-    if (previousBrowser) {
-      await killBrowserProcess(previousBrowser.processName);
-    }
+    await closeAllConfiguredBrowsers(config);
 
     return await openBrowserAtIndex(config, nextIndex);
+  } finally {
+    switchInProgress = false;
+  }
+}
+
+async function openGoogleBrowser(config: Required<AppConfig>): Promise<BrowserState> {
+  if (switchInProgress) {
+    throw new AppError("browser switch is already in progress", {
+      status: 409,
+      code: "SWITCH_IN_PROGRESS"
+    });
+  }
+
+  switchInProgress = true;
+
+  try {
+    const state = await readState();
+    const currentIndex = stateIsValid(state, config) ? state.currentIndex : 0;
+
+    console.log(`Opening non-rotating Google browser while preserving currentIndex [${currentIndex}]`);
+    await closeAllConfiguredBrowsers(config);
+    return await openBrowserConfig(config, config.googleBrowser, currentIndex, "google", null);
   } finally {
     switchInProgress = false;
   }
@@ -841,15 +1050,8 @@ async function currentBrowser(config: Required<AppConfig>): Promise<BrowserState
 }
 
 async function closeCurrentBrowser(config: Required<AppConfig>): Promise<void> {
-  const state = await readState();
-
-  if (!stateIsValid(state, config)) {
-    return;
-  }
-
-  const browser = config.browsers[state.currentIndex];
-  console.log(`Closing current browser [${state.currentIndex}] "${browser?.name}"`);
-  await killBrowserProcess(config.browsers[state.currentIndex].processName);
+  console.log("Closing all configured browsers");
+  await closeAllConfiguredBrowsers(config);
 }
 
 function errorResponse(error: unknown): Response {
@@ -902,6 +1104,10 @@ async function handleRequest(request: Request, config: Required<AppConfig>): Pro
     } else if (request.method === "POST" && url.pathname === "/browser/next") {
       const newState = await switchToNextBrowser(config);
       console.log(`Switched to browser: [${newState.currentIndex}] "${newState.currentName}"`);
+      response = jsonResponse({ browser: newState });
+    } else if (request.method === "POST" && url.pathname === "/browser/google") {
+      const newState = await openGoogleBrowser(config);
+      console.log(`Opened Google browser without changing currentIndex: [${newState.currentIndex}]`);
       response = jsonResponse({ browser: newState });
     } else {
       response = jsonResponse(

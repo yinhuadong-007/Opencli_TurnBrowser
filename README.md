@@ -33,10 +33,15 @@ bun install
   "fingerprint": {
     "enabled": true
   },
+  "googleBrowser": {
+    "name": "Google",
+    "command": "start \"\" \"C:\\Users\\AAA\\.cloakbrowser\\chromium-146.0.7680.177.4\\chrome.exe\" --user-data-dir=\"D:\\A_Tools\\Opencli_TurnBrowser\\profiles\\google-10001\" --profile-directory=\"Default\" --new-window about:blank",
+    "processName": "chrome.exe"
+  },
   "browsers": [
     {
-      "name": "Chrome",
-      "command": "start \"\" \"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --user-data-dir=\"D:\\A_Tools\\Opencli_TurnBrowser\\profiles\\chrome\" --profile-directory=\"Default\" --new-window about:blank",
+      "name": "Chromium",
+      "command": "start \"\" \"C:\\Users\\AAA\\.cloakbrowser\\chromium-146.0.7680.177.4\\chrome.exe\" --user-data-dir=\"D:\\A_Tools\\Opencli_TurnBrowser\\profiles\\chrome\" --profile-directory=\"Default\" --new-window about:blank",
       "processName": "chrome.exe"
     },
     {
@@ -51,10 +56,11 @@ bun install
 字段说明：
 
 - `port`: API 服务端口。
+- `googleBrowser`: 队列外 Google 浏览器配置，不参与 `/browser/next` 自动轮换。
 - `browsers`: 浏览器切换顺序。
 - `name`: 浏览器显示名称。
 - `command`: 通过 Windows shell 执行的完整启动命令。
-- `processName`: 切换前用 `taskkill` 关闭并等待退出的进程名。
+- `processName`: 用于查找配置浏览器进程的进程名。
 
 `--user-data-dir` 用于固定浏览器用户数据目录，浏览器登录状态会保存在该目录中。`profiles/` 已被 `.gitignore` 忽略，不会提交登录数据。
 
@@ -66,7 +72,7 @@ bun install
 
 注意：命令行参数只能改变部分浏览器指纹，Canvas、WebGL、字体、硬件并发数等深层指纹需要浏览器扩展或专用指纹浏览器支持。
 
-注意：`processName` 会关闭所有同名进程，例如 `chrome.exe` 会关闭所有 Chrome 窗口。
+关闭浏览器时会同时匹配 `processName` 和启动命令中的 `--user-data-dir`，只关闭配置里由本服务启动的 Chromium/Edge/Google 实例，不会关闭你手动打开的普通 Chrome。所有受服务管理的浏览器命令都必须配置 `--user-data-dir`。
 
 ## Usage
 
@@ -116,6 +122,12 @@ Invoke-RestMethod -Method Get -Uri http://localhost:3100/opencli/status
 Invoke-RestMethod -Method Post -Uri http://localhost:3100/browser/next
 ```
 
+打开队列外 Google 浏览器：
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:3100/browser/google
+```
+
 ## State
 
 运行状态保存在 `data/state.json`：
@@ -123,7 +135,10 @@ Invoke-RestMethod -Method Post -Uri http://localhost:3100/browser/next
 ```json
 {
   "currentIndex": 0,
-  "currentName": "Chrome",
+  "currentName": "Chromium",
+  "activeBrowserName": "Chromium",
+  "activeBrowserType": "queue",
+  "activeBrowserIndex": 0,
   "updatedAt": null,
   "openCliExtension": {
     "connected": false,
@@ -133,6 +148,8 @@ Invoke-RestMethod -Method Post -Uri http://localhost:3100/browser/next
   "fingerprint": null
 }
 ```
+
+`currentIndex` 只表示轮换队列指针。调用 `/browser/google` 时会更新 `activeBrowserName` 等活动浏览器信息，但不会修改 `currentIndex`。
 
 服务会根据这个文件在下次启动时恢复上一次浏览器。
 
