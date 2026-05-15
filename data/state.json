@@ -4,20 +4,20 @@
   "activeBrowserName": "Chromium",
   "activeBrowserType": "queue",
   "activeBrowserIndex": 0,
-  "updatedAt": "2026-05-14T02:55:34.904Z",
+  "updatedAt": "2026-05-15T03:34:08.607Z",
   "openCliExtension": {
     "connected": true,
-    "version": "v1.0.12",
+    "version": "v1.0.14",
     "profiles": [
-      "n36x2c2m"
+      "2pmk6asy"
     ]
   },
   "fingerprint": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36 Edg/146.0.0.0",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
     "acceptLanguage": "zh-CN,zh;q=0.9",
-    "windowSize": "1366,768",
+    "windowSize": "1440,900",
     "windowPosition": "0,0",
-    "deviceScaleFactor": 1,
-    "webRtcPolicy": "default_public_interface_only"
+    "deviceScaleFactor": 0.66,
+    "webRtcPolicy": "default"
   }
 }

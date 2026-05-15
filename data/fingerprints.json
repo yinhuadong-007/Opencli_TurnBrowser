@@ -1,8 +1,8 @@
 {
   "Edge": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
     "acceptLanguage": "zh-CN,zh;q=0.9",
-    "windowSize": "1440,900",
+    "windowSize": "1280,800",
     "windowPosition": "0,0",
     "deviceScaleFactor": 0.9,
     "webRtcPolicy": "default"
@@ -16,19 +16,19 @@
     "webRtcPolicy": "default"
   },
   "Google": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 Edg/145.0.0.0",
-    "acceptLanguage": "zh-CN,zh;q=0.9,en;q=0.8",
-    "windowSize": "1680,945",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36",
+    "acceptLanguage": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "windowSize": "1536,960",
     "windowPosition": "0,0",
-    "deviceScaleFactor": 0.66,
-    "webRtcPolicy": "default_public_and_private_interfaces"
+    "deviceScaleFactor": 0.9,
+    "webRtcPolicy": "default"
   },
   "Chromium": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36 Edg/146.0.0.0",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
     "acceptLanguage": "zh-CN,zh;q=0.9",
-    "windowSize": "1366,768",
+    "windowSize": "1440,900",
     "windowPosition": "0,0",
-    "deviceScaleFactor": 1,
-    "webRtcPolicy": "default_public_interface_only"
+    "deviceScaleFactor": 0.66,
+    "webRtcPolicy": "default"
   }
 }
