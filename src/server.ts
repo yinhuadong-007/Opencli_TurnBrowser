@@ -1,4 +1,5 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 type BrowserConfig = {
   name: string;
@@ -63,6 +64,8 @@ const WINDOWS_PROGRAM_TIMEOUT_MS = 10000;
 const OPENCLI_EXTENSION_TIMEOUT_MS = 15000;
 const SERVER_IDLE_TIMEOUT_SECONDS = 60;
 const START_COMMAND_PATTERN = /^start\s+""\s+"([^"]+)"\s*(.*)$/i;
+const SESSION_FILE_PATTERN = /^(Session|Tabs)_/;
+const TAB_GROUP_SESSION_COMMAND_IDS = new Set([25, 27]);
 let switchInProgress = false;
 
 type LaunchSpec =
@@ -755,6 +758,111 @@ function browserUserDataDir(browser: BrowserConfig): string | null {
   return arg.slice("--user-data-dir=".length);
 }
 
+function browserProfileDirectory(browser: BrowserConfig): string {
+  const launchSpec = browserLaunchSpec(browser);
+
+  if (launchSpec.kind !== "executable") {
+    return "Default";
+  }
+
+  const arg = launchSpec.args.find((value) => value === "--profile-directory" || value.startsWith("--profile-directory="));
+
+  if (!arg || arg === "--profile-directory") {
+    return "Default";
+  }
+
+  return arg.slice("--profile-directory=".length);
+}
+
+async function removeSavedTabGroupSyncData(profilePath: string): Promise<void> {
+  const syncLevelDbPath = join(profilePath, "Sync Data", "LevelDB");
+  await rm(syncLevelDbPath, { recursive: true, force: true });
+  await mkdir(syncLevelDbPath, { recursive: true });
+}
+
+async function removeSessionTabGroupCommands(profilePath: string): Promise<number> {
+  const sessionsPath = join(profilePath, "Sessions");
+  let entries;
+
+  try {
+    entries = await readdir(sessionsPath, { withFileTypes: true });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return 0;
+    }
+
+    throw error;
+  }
+
+  let removedCount = 0;
+
+  for (const entry of entries) {
+    if (!entry.isFile() || !SESSION_FILE_PATTERN.test(entry.name)) {
+      continue;
+    }
+
+    const sessionPath = join(sessionsPath, entry.name);
+    const bytes = await readFile(sessionPath);
+
+    if (bytes.length < 8 || bytes.subarray(0, 4).toString("ascii") !== "SNSS") {
+      continue;
+    }
+
+    const chunks: Buffer[] = [bytes.subarray(0, 8)];
+    let offset = 8;
+    let removedFromFile = 0;
+
+    while (offset + 3 <= bytes.length) {
+      const size = bytes.readUInt16LE(offset);
+
+      if (size < 1 || offset + 2 + size > bytes.length) {
+        throw new AppError(`invalid browser session file ${sessionPath}`, {
+          status: 500,
+          code: "INVALID_BROWSER_SESSION"
+        });
+      }
+
+      const commandId = bytes[offset + 2];
+      const recordEnd = offset + 2 + size;
+
+      if (TAB_GROUP_SESSION_COMMAND_IDS.has(commandId)) {
+        removedFromFile += 1;
+      } else {
+        chunks.push(bytes.subarray(offset, recordEnd));
+      }
+
+      offset = recordEnd;
+    }
+
+    if (offset !== bytes.length) {
+      throw new AppError(`invalid browser session file ${sessionPath}`, {
+        status: 500,
+        code: "INVALID_BROWSER_SESSION"
+      });
+    }
+
+    if (removedFromFile > 0) {
+      await writeFile(sessionPath, Buffer.concat(chunks));
+      removedCount += removedFromFile;
+    }
+  }
+
+  return removedCount;
+}
+
+async function cleanBrowserTabGroups(browser: BrowserConfig): Promise<void> {
+  const userDataDir = browserUserDataDir(browser);
+
+  if (!userDataDir) {
+    return;
+  }
+
+  const profilePath = join(userDataDir, browserProfileDirectory(browser));
+  await removeSavedTabGroupSyncData(profilePath);
+  const removedSessionCommands = await removeSessionTabGroupCommands(profilePath);
+  console.log(`Cleaned tab groups for "${browser.name}" (${removedSessionCommands} session commands removed)`);
+}
+
 async function findConfiguredBrowserProcesses(browser: BrowserConfig): Promise<BrowserProcess[]> {
   const userDataDir = browserUserDataDir(browser);
 
@@ -899,6 +1007,9 @@ async function killConfiguredBrowser(browser: BrowserConfig): Promise<void> {
 }
 
 async function launchBrowser(browser: BrowserConfig, fingerprint: BrowserFingerprint | null): Promise<void> {
+  await killConfiguredBrowser(browser);
+  await cleanBrowserTabGroups(browser);
+
   const launchSpec = parseLaunchSpec(browser.command);
 
   if (launchSpec.kind === "executable") {
