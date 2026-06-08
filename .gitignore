@@ -2,3 +2,4 @@ node_modules/
 .build-check/
 *.log
 profiles/
+Opencli_TurnBrowser.7z

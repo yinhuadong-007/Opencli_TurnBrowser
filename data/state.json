@@ -1,23 +1,23 @@
 {
-  "currentIndex": 0,
-  "currentName": "Chromium",
-  "activeBrowserName": "Chromium",
+  "currentIndex": 1,
+  "currentName": "Edge",
+  "activeBrowserName": "Edge",
   "activeBrowserType": "queue",
-  "activeBrowserIndex": 0,
-  "updatedAt": "2026-05-15T03:34:08.607Z",
+  "activeBrowserIndex": 1,
+  "updatedAt": "2026-06-08T03:48:22.338Z",
   "openCliExtension": {
     "connected": true,
     "version": "v1.0.14",
     "profiles": [
-      "2pmk6asy"
+      "3r3qya2m"
     ]
   },
   "fingerprint": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
-    "acceptLanguage": "zh-CN,zh;q=0.9",
-    "windowSize": "1440,900",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+    "acceptLanguage": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "windowSize": "1280,720",
     "windowPosition": "0,0",
-    "deviceScaleFactor": 0.66,
-    "webRtcPolicy": "default"
+    "deviceScaleFactor": 1,
+    "webRtcPolicy": "default_public_interface_only"
   }
 }

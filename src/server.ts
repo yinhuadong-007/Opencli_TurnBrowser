@@ -56,10 +56,11 @@ const CONFIG_PATH = "config.json";
 const DATA_DIR = "data";
 const STATE_PATH = `${DATA_DIR}/state.json`;
 const FINGERPRINTS_PATH = `${DATA_DIR}/fingerprints.json`;
-const PROCESS_CLOSE_TIMEOUT_MS = 5000;
-const PROCESS_CLOSE_POLL_MS = 5000;
+const PROCESS_CLOSE_TIMEOUT_MS = 15000;
+const PROCESS_CLOSE_POLL_MS = 500;
 const BROWSER_LAUNCH_TIMEOUT_MS = 3000;
-const BROWSER_APPEAR_TIMEOUT_MS = 5000;
+const BROWSER_APPEAR_TIMEOUT_MS = 15000;
+const BROWSER_APPEAR_POLL_MS = 500;
 const WINDOWS_PROGRAM_TIMEOUT_MS = 10000;
 const OPENCLI_EXTENSION_TIMEOUT_MS = 120000;
 const SERVER_IDLE_TIMEOUT_SECONDS = 60;
@@ -928,6 +929,39 @@ async function isProcessRunning(processName: string): Promise<boolean> {
   return stdout.toLowerCase().includes(processName.toLowerCase());
 }
 
+async function waitForBrowserLaunch(browser: BrowserConfig, launchedProcess: Bun.Subprocess | null): Promise<void> {
+  const deadline = Date.now() + BROWSER_APPEAR_TIMEOUT_MS;
+  const launchedProcessExit = launchedProcess ? launchedProcess.exited : null;
+
+  while (Date.now() < deadline) {
+    if (await isConfiguredBrowserRunning(browser)) {
+      return;
+    }
+
+    if (launchedProcess?.pid && (await isProcessIdRunning(launchedProcess.pid))) {
+      return;
+    }
+
+    if (launchedProcessExit) {
+      const result = await Promise.race([
+        launchedProcessExit.then((exitCode) => ({ kind: "exit" as const, exitCode })),
+        sleep(BROWSER_APPEAR_POLL_MS).then(() => ({ kind: "tick" as const }))
+      ]);
+
+      if (result.kind === "exit") {
+        break;
+      }
+    } else {
+      await sleep(BROWSER_APPEAR_POLL_MS);
+    }
+  }
+
+  throw new AppError(`browser process ${browser.processName} did not start`, {
+    status: 500,
+    code: "BROWSER_PROCESS_NOT_STARTED"
+  });
+}
+
 async function killBrowserProcess(processName: string): Promise<void> {
   const exitCode = await runWindowsProgram(["taskkill.exe", "/IM", processName, "/F", "/T"]);
 
@@ -1011,9 +1045,10 @@ async function launchBrowser(browser: BrowserConfig, fingerprint: BrowserFingerp
   await cleanBrowserTabGroups(browser);
 
   const launchSpec = parseLaunchSpec(browser.command);
+  let launchedProcess: Bun.Subprocess | null = null;
 
   if (launchSpec.kind === "executable") {
-    Bun.spawn([launchSpec.exePath, ...applyFingerprintArgs(launchSpec.args, fingerprint)], {
+    launchedProcess = Bun.spawn([launchSpec.exePath, ...applyFingerprintArgs(launchSpec.args, fingerprint)], {
       detached: true,
       stdout: "ignore",
       stderr: "ignore",
@@ -1030,20 +1065,7 @@ async function launchBrowser(browser: BrowserConfig, fingerprint: BrowserFingerp
     }
   }
 
-  const deadline = Date.now() + BROWSER_APPEAR_TIMEOUT_MS;
-
-  while (Date.now() < deadline) {
-    if (await isConfiguredBrowserRunning(browser)) {
-      return;
-    }
-
-    await sleep(PROCESS_CLOSE_POLL_MS);
-  }
-
-  throw new AppError(`browser process ${browser.processName} did not start`, {
-    status: 500,
-    code: "BROWSER_PROCESS_NOT_STARTED"
-  });
+  await waitForBrowserLaunch(browser, launchedProcess);
 }
 
 async function closeAllConfiguredBrowsers(config: Required<AppConfig>): Promise<void> {

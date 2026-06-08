@@ -1,11 +1,11 @@
 {
   "Edge": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
-    "acceptLanguage": "zh-CN,zh;q=0.9",
-    "windowSize": "1280,800",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+    "acceptLanguage": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "windowSize": "1280,720",
     "windowPosition": "0,0",
-    "deviceScaleFactor": 0.9,
-    "webRtcPolicy": "default"
+    "deviceScaleFactor": 1,
+    "webRtcPolicy": "default_public_interface_only"
   },
   "Chrome": {
     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36",
@@ -16,19 +16,19 @@
     "webRtcPolicy": "default"
   },
   "Google": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36",
-    "acceptLanguage": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
-    "windowSize": "1536,960",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.177 Safari/537.36 Edg/146.0.0.0",
+    "acceptLanguage": "zh-CN,zh;q=0.9",
+    "windowSize": "1280,800",
     "windowPosition": "0,0",
-    "deviceScaleFactor": 0.9,
+    "deviceScaleFactor": 0.75,
     "webRtcPolicy": "default"
   },
   "Chromium": {
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
-    "acceptLanguage": "zh-CN,zh;q=0.9",
-    "windowSize": "1440,900",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+    "acceptLanguage": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+    "windowSize": "1470,956",
     "windowPosition": "0,0",
-    "deviceScaleFactor": 0.66,
-    "webRtcPolicy": "default"
+    "deviceScaleFactor": 0.9,
+    "webRtcPolicy": "disable_non_proxied_udp"
   }
 }
